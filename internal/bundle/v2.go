@@ -79,17 +79,28 @@ func rangeID(r model.Range) string {
 	return r.Vuln + "#" + hex.EncodeToString(sum[:8])
 }
 
-// ChunkRecords is the records per v2 chunk. A GitHub release holds at most
-// 1000 assets and every chunk is one asset, so chunks are as large as the
-// platform's importer accepts (20000 records): the 2.7 million records of
-// a full snapshot are about 140 chunks, not the 1100 the SDK's default of
-// 2000 records gives. Target and cap are equal, so chunks end at the cap
-// (the content-defined boundary is only a tie-breaker below it).
+// ChunkRecords is the most records a v2 chunk holds: the cap of every
+// deployed platform importer (20000 records). A chunk never exceeds it.
 const ChunkRecords = 20000
 
-// chunkRecords is ChunkRecords; tests lower it to exercise splitting on
-// small inputs.
-var chunkRecords = ChunkRecords
+// ChunkTargetRecords is the average records per v2 chunk. A chunk ends at
+// a content-defined boundary (a hash of the record id), so inserting or
+// removing a record changes only the chunk that holds it, and the chunks
+// of unchanged records keep their digests from release to release. The
+// platform skips a chunk it already applied, so stable boundaries are what
+// make a snapshot cost the records that changed, not the whole catalog.
+// With the cap at 2.5x the target, about 10% of chunks end at the cap; the
+// next natural boundary re-aligns the chunks after them. A GitHub release
+// holds at most 1000 assets and every chunk is one asset: the 2.8 million
+// records of a full snapshot are about 300 chunks.
+const ChunkTargetRecords = 8000
+
+// chunkTarget and chunkMax are ChunkTargetRecords and ChunkRecords; tests
+// lower them to exercise splitting on small inputs.
+var (
+	chunkTarget = ChunkTargetRecords
+	chunkMax    = ChunkRecords
+)
 
 // MaxAssets is the most files a build may write into one release
 // directory. GitHub refuses the 1001st asset; failing the build at 600
@@ -109,13 +120,13 @@ func CheckAssetCount(dir string) error {
 		}
 	}
 	if n > MaxAssets {
-		return fmt.Errorf("release holds %d files, more than %d: raise ChunkRecords (and the importer's chunk record cap) before GitHub's 1000-asset cap stops the publish", n, MaxAssets)
+		return fmt.Errorf("release holds %d files, more than %d: raise ChunkTargetRecords (and ChunkRecords with the importer's chunk record cap) before GitHub's 1000-asset cap stops the publish", n, MaxAssets)
 	}
 	return nil
 }
 
 func writeKindV2(dir, kind string, s *Snapshot, ids []string, base uint64, now time.Time, meta V2Meta) error {
-	w, err := sdkbundle.NewWriter(dir, sdkbundle.WriterOptions{Feed: FeedV2, Sequence: s.Sequence, Kind: kind, BaseSequence: base, TargetRecords: chunkRecords, MaxRecords: chunkRecords})
+	w, err := sdkbundle.NewWriter(dir, sdkbundle.WriterOptions{Feed: FeedV2, Sequence: s.Sequence, Kind: kind, BaseSequence: base, TargetRecords: chunkTarget, MaxRecords: chunkMax})
 	if err != nil {
 		return err
 	}
