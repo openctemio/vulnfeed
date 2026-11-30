@@ -108,9 +108,11 @@ on docs.openctem.io.
 | `sha256-<hex>.jsonl.gz` | bundle v2 chunks: gzip JSON Lines of the same records as v1, named by their digest |
 
 Bundle v2 (OpenCTEM RFC-070) carries the same records as v1 in chunks of
-about 2,000 records, split by record id: the same data always gives the
-same chunks, and a changed vulnerability changes few chunks, so a consumer
-fetches only the chunks it does not have. It is signed with the same keys
+about 8,000 records (at most 20,000, the platform importer's cap), split by
+record id at content-defined boundaries: the same data always gives the same
+chunks, and a changed, added or removed vulnerability changes only the chunk
+that holds it (and at most its neighbour), so a consumer fetches and applies
+only the chunks it does not have. It is signed with the same keys
 and key set as v1. v1 stays in every release for one release cycle and is
 then removed; read v2 with the `pkg/transfer/bundle` consumer of the
 OpenCTEM SDK. `vulnfeed verify` checks both formats.

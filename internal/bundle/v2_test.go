@@ -40,13 +40,51 @@ func big(seq uint64, n, changed int) *Snapshot {
 	return s
 }
 
-// smallChunks makes chunks of about 2000 records for the test (the SDK
-// default), so a few thousand records split.
+// smallChunks makes chunks of about 500 records (cap 1250, the same 2.5x
+// ratio as production) for the test, so a few thousand records split.
 func smallChunks(t *testing.T) {
 	t.Helper()
-	old := chunkRecords
-	chunkRecords = 2000
-	t.Cleanup(func() { chunkRecords = old })
+	oldT, oldM := chunkTarget, chunkMax
+	chunkTarget, chunkMax = 500, 1250
+	t.Cleanup(func() { chunkTarget, chunkMax = oldT, oldM })
+}
+
+// without returns big(seq, n, -1) without the vulnerabilities at the
+// given indexes, plus extra new ones (ids after the last index).
+func without(seq uint64, n int, drop []int, extra int) *Snapshot {
+	skip := map[int]bool{}
+	for _, d := range drop {
+		skip[d] = true
+	}
+	s := NewSnapshot()
+	s.Sequence = seq
+	s.Sources = []Source{{Name: "nvd", AsOf: t0}}
+	for i := range n + extra {
+		if skip[i] {
+			continue
+		}
+		id := fmt.Sprintf("CVE-2024-%05d", i)
+		s.SetVuln(model.Vuln{ID: id, Status: "Analyzed", Description: "d " + id, CWEs: []string{}},
+			[]model.Range{{Vuln: id, Product: nginx.Key, Scheme: "generic", Source: "nvd", End: "2.0"}},
+			map[string]model.Product{nginx.Key: nginx})
+	}
+	return s
+}
+
+// changedChunks counts the chunks of b that a holds no chunk with the same
+// digest of (what a consumer that applied a must fetch and apply).
+func changedChunks(a, b []string) int {
+	have := map[string]bool{}
+	for _, h := range a {
+		have[h] = true
+	}
+	n := 0
+	for _, h := range b {
+		if !have[h] {
+			n++
+		}
+	}
+	return n
 }
 
 func writeAt(t *testing.T, prev, next *Snapshot) string {
@@ -223,7 +261,8 @@ func TestV2ChunksAreLargeEnoughForTheAssetCap(t *testing.T) {
 	dir := writeAt(t, nil, big(1, n, -1))
 	m := manifestV2(t, dir, unsignedSnapshotV2)
 	for _, s := range m.Streams {
-		want := (n + ChunkRecords - 1) / ChunkRecords
+		// Content-defined chunks hold at least a quarter of the target.
+		want := n/(ChunkTargetRecords/4) + 1
 		if s.Name == "products" {
 			want = 1
 		}
@@ -238,6 +277,43 @@ func TestV2ChunksAreLargeEnoughForTheAssetCap(t *testing.T) {
 	}
 	if err := CheckAssetCount(dir); err != nil {
 		t.Error(err)
+	}
+}
+
+// Inserting or removing records changes only the chunks that held them:
+// the chunks of every unchanged record keep their digests, so a platform
+// that applied the previous snapshot applies only these few chunks.
+func TestV2InsertAndRemoveChangeOnlyNeighbouringChunks(t *testing.T) {
+	smallChunks(t)
+	const n = 20000
+	full := without(1, n, nil, 0)
+	cases := []struct {
+		name       string
+		prev, next *Snapshot
+		edits      int
+	}{
+		{"one inserted at the start", without(1, n, []int{0}, 0), full, 1},
+		{"one inserted in the middle", without(1, n, []int{10007}, 0), full, 1},
+		{"one removed in the middle", full, without(2, n, []int{10007}, 0), 1},
+		{"three removed apart", full, without(2, n, []int{1500, 9000, 17000}, 0), 3},
+		{"new ids appended", full, without(2, n, nil, 40), 1},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mb := manifestV2(t, writeAt(t, nil, tc.prev), unsignedSnapshotV2)
+			m := manifestV2(t, writeAt(t, nil, tc.next), unsignedSnapshotV2)
+			for _, stream := range []string{"vulns", "ranges"} {
+				a, b := chunkHashes(mb, stream), chunkHashes(m, stream)
+				if len(a) < 10 {
+					t.Fatalf("%s: %d chunks, did not split", stream, len(a))
+				}
+				// Each edit changes the chunk that held the record, and at
+				// most the next one when it moved a boundary or a cap cut.
+				if got := changedChunks(a, b); got > 2*tc.edits {
+					t.Errorf("%s: %d of %d chunks changed for %d edits, want at most %d", stream, got, len(b), tc.edits, 2*tc.edits)
+				}
+			}
+		})
 	}
 }
 
