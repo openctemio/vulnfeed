@@ -1,6 +1,6 @@
 package bundle
 
-// The exploitation signals (CISA KEV and FIRST EPSS) travel next to the
+// The exploitation signals (CISA KEV, FIRST EPSS and the CISA ADP SSVC) travel next to the
 // bundle as a signed side manifest, intel.manifest.dsse.json, in the same
 // way as the alias dictionary and the vulnerability id map: it names one
 // entries file per stream (SHA-256, size, records) and carries the bundle
@@ -92,6 +92,9 @@ func (m *IntelManifest) Stream(name string) *IntelStream {
 type IntelInput struct {
 	KEV  *intel.KEV
 	EPSS *intel.EPSS
+	// SSVC is the CISA ADP SSVC state of the CVE List, nil when this build
+	// did not read the CVE List or the state failed its checks.
+	SSVC *intel.SSVC
 	// Cards are the published (reviewed or withdrawn) advisory cards, nil
 	// when the build was not given a cards directory. They are already
 	// checked against the previous release (card.CheckSuccessor).
@@ -166,6 +169,17 @@ func WriteIntel(dir string, sequence uint64, now time.Time, in IntelInput, prevD
 		e := in.EPSS
 		cands = append(cands, fresh{name: intel.StreamEPSS, asOf: e.AsOf, version: e.Version, n: len(e.Entries), fill: func(enc *json.Encoder) error {
 			for _, r := range e.Entries {
+				if err := enc.Encode(r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}})
+	}
+	if in.SSVC != nil {
+		x := in.SSVC
+		cands = append(cands, fresh{name: intel.StreamSSVC, asOf: x.AsOf, version: x.Version, n: len(x.Entries), fill: func(enc *json.Encoder) error {
+			for _, r := range x.Entries {
 				if err := enc.Encode(r); err != nil {
 					return err
 				}
@@ -353,6 +367,32 @@ func ReadEPSS(dir string, s *IntelStream) ([]intel.EPSSEntry, error) {
 	})
 	if err == nil && len(out) != s.File.Records {
 		err = fmt.Errorf("intel: %d epss entries, the manifest says %d", len(out), s.File.Records)
+	}
+	return out, err
+}
+
+// ReadSSVC reads and validates the SSVC stream of a verified manifest.
+func ReadSSVC(dir string, s *IntelStream) ([]intel.SSVCEntry, error) {
+	var out []intel.SSVCEntry
+	err := eachLine(filepath.Join(dir, s.File.Name), func(line []byte) error {
+		var e intel.SSVCEntry
+		if err := strictLine(line, &e); err != nil {
+			return err
+		}
+		if err := intel.ValidSSVCEntry(e); err != nil {
+			return err
+		}
+		if len(out) > 0 && out[len(out)-1].CVE >= e.CVE {
+			return fmt.Errorf("intel: ssvc entry %q is repeated or out of order", e.CVE)
+		}
+		if len(out) >= intel.MaxSSVCRecords {
+			return errors.New("intel: too many ssvc entries")
+		}
+		out = append(out, e)
+		return nil
+	})
+	if err == nil && len(out) != s.File.Records {
+		err = fmt.Errorf("intel: %d ssvc entries, the manifest says %d", len(out), s.File.Records)
 	}
 	return out, err
 }

@@ -42,6 +42,7 @@ const (
 var attribution = map[string]string{
 	StreamKEV:  "CISA Known Exploited Vulnerabilities Catalog (https://www.cisa.gov/known-exploited-vulnerabilities-catalog)",
 	StreamEPSS: "EPSS, Forum of Incident Response and Security Teams (https://www.first.org/epss), used with attribution",
+	StreamSSVC: SSVCAttribution,
 }
 
 // Attribution returns the attribution line of a stream.

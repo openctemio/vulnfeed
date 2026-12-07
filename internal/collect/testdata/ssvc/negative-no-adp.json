@@ -1,0 +1,40 @@
+{
+ "dataType": "CVE_RECORD",
+ "dataVersion": "5.1",
+ "cveMetadata": {
+  "cveId": "CVE-2024-20006",
+  "state": "PUBLISHED",
+  "datePublished": "2024-04-01T00:00:00.000Z",
+  "dateUpdated": "2024-05-03T00:00:00.000Z"
+ },
+ "containers": {
+  "cna": {
+   "providerMetadata": {
+    "shortName": "example",
+    "orgId": "11111111-1111-4111-8111-111111111111"
+   },
+   "descriptions": [
+    {
+     "lang": "en",
+     "value": "Example flaw."
+    }
+   ],
+   "affected": [
+    {
+     "vendor": "Example Corp",
+     "product": "Web Server",
+     "defaultStatus": "unaffected",
+     "versions": [
+      {
+       "version": "1.0",
+       "lessThan": "2.0",
+       "status": "affected",
+       "versionType": "semver"
+      }
+     ]
+    }
+   ]
+  },
+  "adp": []
+ }
+}
