@@ -32,6 +32,12 @@ EPSS (Exploit Prediction Scoring System)
   carried in the signed side manifest (intel-epss.jsonl.gz) with this
   attribution: "EPSS, Forum of Incident Response and Security Teams".
 
+CISA Vulnrichment (SSVC decision points)
+  The CISA ADP container of the CVE List records carries SSVC decision points
+  (exploitation, automatable, technical impact): https://github.com/cisagov/vulnrichment.
+  Only these values and the container's date are carried in the signed side
+  manifest (intel-ssvc.jsonl.gz), with this attribution: "CISA Vulnrichment".
+
 Planned source (not yet in the bundles):
 
 OSV

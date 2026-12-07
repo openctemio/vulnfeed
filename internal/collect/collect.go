@@ -11,6 +11,7 @@ import (
 	"github.com/openctemio/vulnfeed/internal/alias"
 	"github.com/openctemio/vulnfeed/internal/bundle"
 	"github.com/openctemio/vulnfeed/internal/cve5"
+	"github.com/openctemio/vulnfeed/internal/intel"
 	"github.com/openctemio/vulnfeed/internal/nvd"
 )
 
@@ -68,7 +69,14 @@ type Options struct {
 	// AliasState, when set, receives what each CVE List record read says
 	// about product identity (the alias dictionary's learner state).
 	AliasState map[string]alias.Obs
-	Log        func(format string, args ...any)
+	// SSVC, when set, receives the CISA ADP SSVC decision points of each CVE
+	// List record read (seeded by the caller with the previous release's
+	// stream, so a delta read keeps every CVE not touched).
+	SSVC map[string]intel.SSVCEntry
+	// ForceBaseline reads the CVE List baseline even when a cursor exists:
+	// the SSVC state has no previous stream to start from.
+	ForceBaseline bool
+	Log           func(format string, args ...any)
 }
 
 // Build returns the next snapshot. prev may be nil (first build).
@@ -132,7 +140,7 @@ func Build(ctx context.Context, prev *bundle.Snapshot, pager Pager, opt Options)
 		} else {
 			cveSince = opt.Since
 		}
-		if err := readCVEList(ctx, next, opt.CVEList, cveSince, started, opt.AliasState, opt.Log); err != nil {
+		if err := readCVEList(ctx, next, opt.CVEList, cveSince, started, opt.AliasState, opt.SSVC, opt.ForceBaseline, opt.Log); err != nil {
 			return nil, err
 		}
 		cs := cve5Source
@@ -168,14 +176,17 @@ func Build(ctx context.Context, prev *bundle.Snapshot, pager Pager, opt Options)
 // incremental read takes, it reads the daily baseline and the changes
 // since it.
 func readCVEList(ctx context.Context, s *bundle.Snapshot, src CVEList, since, until time.Time,
-	state map[string]alias.Obs, log func(string, ...any)) error {
+	state map[string]alias.Obs, ssvc map[string]intel.SSVCEntry, forceBaseline bool, log func(string, ...any)) error {
 	apply := func(r cve5.Record) {
 		applyCVE5(s, r)
 		if state != nil {
 			observe(state, s, r)
 		}
+		if ssvc != nil {
+			observeSSVC(ssvc, r)
+		}
 	}
-	if !since.IsZero() {
+	if !since.IsZero() && !forceBaseline {
 		err := src.Changed(ctx, since.Add(-cursorOverlap), until, apply)
 		if !errors.Is(err, cve5.ErrTooManyChanges) {
 			return err

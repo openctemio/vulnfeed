@@ -6,6 +6,7 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/openctemio/vulnfeed/internal/model"
 )
@@ -448,5 +449,37 @@ func TestClipOpenEnded(t *testing.T) {
 	got = clipOpenEnded([]model.Range{r("R33", ""), r("37.0.0", "37.0.8.1")})
 	if len(got) != 1 || got[0].Start != "37.0.0" {
 		t.Fatalf("not comparable: %+v", got)
+	}
+}
+
+func TestCISASSVC(t *testing.T) {
+	rec := load(t, "published.json")
+	s, at, ok := rec.CISASSVC()
+	if !ok || s.Exploitation != "poc" || at.Format(time.RFC3339) != "2024-05-02T10:00:00Z" {
+		t.Fatalf("%+v %v %v", s, at, ok)
+	}
+	// Negative cases: another publisher, an impostor short name under another
+	// organisation id, a CISA container without a date or without SSVC.
+	cisa := func() ADP {
+		d := time.Date(2024, 5, 2, 0, 0, 0, 0, time.UTC)
+		return ADP{ShortName: "CISA-ADP", OrgID: CISAOrgID, Updated: &d, SSVC: &SSVC{Exploitation: "active"}}
+	}
+	for name, mut := range map[string]func(*ADP){
+		"other publisher": func(a *ADP) { a.ShortName, a.OrgID = "Other-ADP", "22222222-2222-4222-8222-222222222222" },
+		"impostor":        func(a *ADP) { a.OrgID = "22222222-2222-4222-8222-222222222222" },
+		"no date":         func(a *ADP) { a.Updated = nil },
+		"no ssvc":         func(a *ADP) { a.SSVC = nil },
+	} {
+		a := cisa()
+		mut(&a)
+		if _, _, ok := (Record{ADP: []ADP{a}}).CISASSVC(); ok {
+			t.Errorf("%s accepted", name)
+		}
+	}
+	// No org id in the record: the short name decides.
+	a := cisa()
+	a.OrgID = ""
+	if _, _, ok := (Record{ADP: []ADP{a}}).CISASSVC(); !ok {
+		t.Error("CISA-ADP without an org id is CISA's")
 	}
 }

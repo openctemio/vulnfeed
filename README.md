@@ -42,7 +42,7 @@ never sees it.
 sequenceDiagram
   autonumber
   box Sources, read over HTTPS only
-  participant SRC as NVD, CVE List, CISA KEV, FIRST EPSS, advisory database
+  participant SRC as NVD, CVE List (with the CISA ADP SSVC values), CISA KEV, FIRST EPSS, advisory database
   end
   box vulnfeed-bundles workflow
   participant PF as preflight (publish environment)
@@ -56,7 +56,7 @@ sequenceDiagram
   B->>SRC: collect.Build reads NVD and CVE List changes since the previous build
   B->>B: merge, collect.Aliases, Snapshot.Validate, removal guard 2 percent
   B->>B: bundle.Write snapshot, delta and v2 chunks, WriteAliases
-  B->>SRC: buildVulnIDs (advisory database), buildIntel (KEV, EPSS)
+  B->>SRC: buildVulnIDs (advisory database), buildIntel (KEV, EPSS, SSVC)
   B->>B: a failed side source is skipped or carried forward, never fails the build
   B->>P: upload-artifact out/ (unsigned)
   P->>P: vulnfeed sign: key must be listed in the key set, DSSE-sign pointer and manifests, copy the key set
@@ -102,7 +102,7 @@ on docs.openctem.io.
 | `vulnids.manifest.dsse.json` | optional signed manifest of the vulnerability id alias map (see below) |
 | `vulnids.jsonl.gz` | the vulnerability id alias map: GHSA / OSV advisory id → the one CVE it aliases |
 | `intel.manifest.dsse.json` | optional signed side manifest of the exploitation signals (see "KEV and EPSS side manifest") |
-| `intel-kev.jsonl.gz`, `intel-epss.jsonl.gz` | the CISA KEV catalog and the FIRST EPSS scores, one entries file per stream |
+| `intel-kev.jsonl.gz`, `intel-epss.jsonl.gz`, `intel-ssvc.jsonl.gz` | the CISA KEV catalog, the FIRST EPSS scores and the CISA ADP SSVC values, one entries file per stream |
 | `latest.v2.dsse.json` | bundle v2: signed pointer that pins the digest of each v2 manifest |
 | `snapshot.v2.manifest.dsse.json`, `delta.v2.manifest.dsse.json` | bundle v2: signed manifests listing, per record stream (`products`, `vulns`, `ranges`), the chunks with SHA-256, sizes, record counts and first and last record id |
 | `sha256-<hex>.jsonl.gz` | bundle v2 chunks: gzip JSON Lines of the same records as v1, named by their digest |
@@ -264,7 +264,7 @@ Apache-2.0 (the code). The data keeps its sources' terms; see `NOTICE`.
 
 ## KEV and EPSS side manifest
 
-What: an optional signed side manifest with two streams: the CISA Known
+What: an optional signed side manifest with three streams (the third, `ssvc`, is described below): the CISA Known
 Exploited Vulnerabilities catalog (`kev`, full list every release, about
 1.5 thousand rows) and the FIRST EPSS scores (`epss`, full file, about 400
 thousand rows). The corpus format stays v1, so a platform that does not know
@@ -295,12 +295,26 @@ Files, next to the release:
 - `intel-epss.jsonl.gz`: gzip JSON Lines sorted by `cve`:
   `{"cve":"CVE-2021-44228","epss":0.94358,"percentile":0.99978}` (both
   fractions between 0 and 1, as FIRST publishes them).
+- `intel-ssvc.jsonl.gz`: gzip JSON Lines sorted by `cve`, one entry per CVE
+  whose CVE List record carries SSVC decision points in the **CISA ADP**
+  container (CISA Vulnrichment; another ADP's SSVC is ignored):
+  `{"cve":"CVE-2024-3094","exploitation":"active","automatable":"yes","technical_impact":"total","updated":"2024-05-02T10:00:00Z"}`.
+  `exploitation` is `none`, `poc` or `active` (an entry with any other value is
+  left out); `automatable` (`yes`/`no`) and `technical_impact`
+  (`partial`/`total`) are left out when CISA's value is not one of those;
+  `updated` is the ADP container's `dateUpdated`, and the stream's `as_of` is
+  the newest of them. The stream is kept as state: a build starts from the
+  previous release's stream and applies the CVE List records it reads (a record
+  whose CISA value is gone or rejected leaves the stream). The first release
+  with the stream, or one whose previous stream does not verify, reads the CVE
+  List baseline to fill it. Fewer than 5,000 entries is refused as truncated,
+  more than 400,000 is refused. Attribution: "CISA Vulnrichment".
 
 Guarantees:
 
 - Every record is validated before signing (id shape, ranges, no duplicate,
-  size caps). A KEV catalog under 500 entries or an EPSS file under 100,000
-  rows is refused as truncated.
+  size caps). A KEV catalog under 500 entries, an EPSS file under 100,000
+  rows or an SSVC stream under 5,000 entries is refused as truncated.
 - A snapshot under 90 % of the previous release's record count is refused,
   and so is a data date older than the previous release's.
 - A refused or unreadable source is not published: the previous release's

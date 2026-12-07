@@ -77,7 +77,7 @@ func cmdBuild(ctx context.Context, args []string) error {
 	trial := fs.Duration("trial-since", 0, "without --prev: read only CVEs modified in this window (a trial, never published)")
 	nvdEvery := fs.Duration("nvd-min-interval", 2*time.Hour, "read NVD changes at most this often (a build in between keeps NVD's cursor)")
 	cveList := fs.Bool("cve-list", true, "also read the CVE List (GitHub API token in $GITHUB_TOKEN raises the rate limit)")
-	intelOn := fs.Bool("intel", true, "also read CISA KEV and FIRST EPSS into the signed side manifest")
+	intelOn := fs.Bool("intel", true, "also read CISA KEV, FIRST EPSS and the CISA ADP SSVC values into the signed side manifest")
 	cardsDir := fs.String("cards", "", "directory of advisory cards (reviewed ones are published in the side manifest; empty: the previous release's cards are carried forward)")
 	if err := fs.Parse(args); err != nil {
 		return err
@@ -123,6 +123,25 @@ func cmdBuild(ctx context.Context, args []string) error {
 	}
 	opt := collect.Options{Now: now, AllowMassChange: *mass, Since: sinceOf(now, *trial), NVDMinInterval: *nvdEvery,
 		AliasState: state, Log: logf}
+	if *cveList && *intelOn {
+		// The SSVC state starts from the previous release's stream. Without
+		// one (the first release with the stream, or one that does not
+		// verify) only a full CVE List read can fill it.
+		opt.SSVC = map[string]intel.SSVCEntry{}
+		if s := prevIntel.Stream(intel.StreamSSVC); s != nil {
+			ents, err := bundle.ReadSSVC(*prevDir, s)
+			if err != nil {
+				logf("previous SSVC stream ignored: %v", err)
+			}
+			for _, e := range ents {
+				opt.SSVC[e.CVE] = e
+			}
+			opt.ForceBaseline = err != nil
+		} else if prev != nil {
+			logf("previous release has no SSVC stream: reading the CVE List baseline to fill it")
+			opt.ForceBaseline = true
+		}
+	}
 	if *cveList {
 		c := cve5.NewClient(os.Getenv("GITHUB_TOKEN"))
 		c.Log = logf
@@ -150,7 +169,7 @@ func cmdBuild(ctx context.Context, args []string) error {
 	}
 	buildVulnIDs(ctx, *out, next.Sequence, prevVulnIDs, now)
 	if *intelOn {
-		buildIntel(ctx, *out, next.Sequence, *prevDir, prevIntel, *cardsDir, now)
+		buildIntel(ctx, *out, next.Sequence, *prevDir, prevIntel, *cardsDir, opt.SSVC, now)
 	}
 	if err := bundle.CheckAssetCount(*out); err != nil {
 		return err
@@ -187,7 +206,7 @@ func buildVulnIDs(ctx context.Context, out string, sequence uint64, prev *bundle
 // buildIntel writes the optional KEV/EPSS side manifest. A source that cannot
 // be read or fails its checks is carried forward from the previous release
 // (with its older data date); a failure never fails the build.
-func buildIntel(ctx context.Context, out string, sequence uint64, prevDir string, prev *bundle.IntelManifest, cardsDir string, now time.Time) {
+func buildIntel(ctx context.Context, out string, sequence uint64, prevDir string, prev *bundle.IntelManifest, cardsDir string, ssvc map[string]intel.SSVCEntry, now time.Time) {
 	c := intel.NewClient()
 	c.Log = logf
 	var in bundle.IntelInput
@@ -210,6 +229,16 @@ func buildIntel(ctx context.Context, out string, sequence uint64, prevDir string
 		logf("EPSS not read (the previous copy is carried forward): %v", err)
 		in.EPSS = nil
 	}
+	if ssvc != nil {
+		var prevAsOf time.Time
+		if s := prev.Stream(intel.StreamSSVC); s != nil {
+			prevAsOf = s.AsOf
+		}
+		if in.SSVC, err = intel.BuildSSVC(ssvc, prevAsOf, now); err != nil {
+			logf("SSVC not published (the previous copy is carried forward): %v", err)
+			in.SSVC = nil
+		}
+	}
 	m, notes, err := bundle.WriteIntel(out, sequence, now, in, prevDir, prev)
 	for _, n := range notes {
 		logf("intel: %s", n)
@@ -217,6 +246,7 @@ func buildIntel(ctx context.Context, out string, sequence uint64, prevDir string
 	if err != nil || m == nil {
 		_ = os.Remove(filepath.Join(out, bundle.IntelFileName(intel.StreamKEV)))
 		_ = os.Remove(filepath.Join(out, bundle.IntelFileName(intel.StreamEPSS)))
+		_ = os.Remove(filepath.Join(out, bundle.IntelFileName(intel.StreamSSVC)))
 		_ = os.Remove(filepath.Join(out, bundle.IntelFileName(card.StreamName)))
 		_ = os.Remove(filepath.Join(out, "intel.manifest.json"))
 		logf("KEV/EPSS manifest skipped (the release is published without it): %v", err)
@@ -410,6 +440,12 @@ func cmdVerify(args []string) error {
 				n = len(e)
 			case intel.StreamEPSS:
 				e, err := bundle.ReadEPSS(*dir, s)
+				if err != nil {
+					return err
+				}
+				n = len(e)
+			case intel.StreamSSVC:
+				e, err := bundle.ReadSSVC(*dir, s)
 				if err != nil {
 					return err
 				}

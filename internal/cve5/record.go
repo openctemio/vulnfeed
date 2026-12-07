@@ -103,15 +103,20 @@ type Change struct {
 
 // ADP is one Authorized Data Publisher container (for example the CISA
 // ADP enrichment): its score, CWEs, affected items (with their CPEs) and
-// SSVC decision points. Kept apart from the CNA's data; not carried in the
-// bundle format yet.
+// SSVC decision points. Kept apart from the CNA's data. Only the CISA ADP's
+// SSVC decision points are carried in the bundle, as the "ssvc" intel stream
+// (see CISASSVC).
 type ADP struct {
 	ShortName string
-	CVSS      *model.CVSS
-	Severity  string
-	CWEs      []string
-	Affected  []Affected
-	SSVC      *SSVC
+	// OrgID is the CVE Program organisation id of the publisher, Updated its
+	// container's dateUpdated (nil when absent or unreadable).
+	OrgID    string
+	Updated  *time.Time
+	CVSS     *model.CVSS
+	Severity string
+	CWEs     []string
+	Affected []Affected
+	SSVC     *SSVC
 }
 
 // SSVC holds the SSVC decision points an ADP publishes.
@@ -160,7 +165,9 @@ type langValue struct {
 
 type cnaJSON struct {
 	ProviderMetadata struct {
-		ShortName string `json:"shortName"`
+		ShortName   string `json:"shortName"`
+		OrgID       string `json:"orgId"`
+		DateUpdated string `json:"dateUpdated"`
 	} `json:"providerMetadata"`
 	Descriptions    []langValue    `json:"descriptions"`
 	RejectedReasons []langValue    `json:"rejectedReasons"`
@@ -278,6 +285,7 @@ func Convert(c cveJSON) (Record, bool, error) {
 			break
 		}
 		adp := ADP{ShortName: model.CleanText(a.ProviderMetadata.ShortName, MaxRawField), CWEs: cwes(a),
+			OrgID: model.CleanText(a.ProviderMetadata.OrgID, MaxRawField), Updated: parseTime(a.ProviderMetadata.DateUpdated),
 			Affected: affectedList(a.Affected), SSVC: ssvc(a)}
 		adp.CVSS, adp.Severity = pickCVSS(a)
 		rec.ADP = append(rec.ADP, adp)
@@ -772,4 +780,31 @@ func parseTime(s string) *time.Time {
 		}
 	}
 	return nil
+}
+
+// CISAOrgID is the CVE Program organisation id of the CISA ADP.
+const CISAOrgID = "134c704f-9b21-4f2e-91b3-4a467353bcc0"
+
+// IsCISA reports whether the container is the CISA ADP: its organisation id
+// is CISA's, or (when the record names no id) its short name is "CISA-ADP".
+// A container naming another organisation id is never CISA's, whatever its
+// short name says.
+func (a ADP) IsCISA() bool {
+	if a.OrgID != "" {
+		return strings.EqualFold(a.OrgID, CISAOrgID)
+	}
+	return strings.EqualFold(a.ShortName, "CISA-ADP")
+}
+
+// CISASSVC returns the SSVC decision points the CISA ADP container of the
+// record publishes, with the container's dateUpdated. ok is false when the
+// record has no CISA ADP, it carries no SSVC, or it has no usable date.
+func (r Record) CISASSVC() (s SSVC, updated time.Time, ok bool) {
+	for _, a := range r.ADP {
+		if !a.IsCISA() || a.SSVC == nil || a.Updated == nil {
+			continue
+		}
+		return *a.SSVC, *a.Updated, true
+	}
+	return SSVC{}, time.Time{}, false
 }

@@ -1,6 +1,7 @@
 package bundle
 
 import (
+	"compress/gzip"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -284,4 +285,98 @@ func TestIntelCheckDates(t *testing.T) {
 	if err := m.CheckDates(now); err == nil {
 		t.Fatal("a stream past the platform's limit accepted")
 	}
+}
+
+func testSSVC(n int, asOf time.Time) *intel.SSVC {
+	s := &intel.SSVC{AsOf: asOf, Version: intel.SSVCVersion}
+	for i := 0; i < n; i++ {
+		s.Entries = append(s.Entries, intel.SSVCEntry{CVE: fmt.Sprintf("CVE-2025-%05d", 10000+i), Exploitation: "poc",
+			Automatable: "yes", TechnicalImpact: "total", Updated: asOf.Format(time.RFC3339)})
+	}
+	return s
+}
+
+func TestIntelSSVCRoundTrip(t *testing.T) {
+	k := newKeys(t)
+	dir, _, _ := buildWithIntel(t, k, 7, IntelInput{KEV: testKEV(600, day1), SSVC: testSSVC(50, day1)}, "", nil)
+	got, err := VerifyIntel(dir, verifiedKeySet(t, k), 7)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := got.Stream("ssvc")
+	if s == nil || s.File.Records != 50 || !s.AsOf.Equal(day1) || s.Version != intel.SSVCVersion || !strings.Contains(s.Attribution, "CISA Vulnrichment") {
+		t.Fatalf("%+v", s)
+	}
+	ents, err := ReadSSVC(dir, s)
+	if err != nil || len(ents) != 50 || ents[0].CVE != "CVE-2025-10000" || ents[0].Exploitation != "poc" {
+		t.Fatal(len(ents), err)
+	}
+}
+
+func TestIntelSSVCShrinkGuardAndCarry(t *testing.T) {
+	k := newKeys(t)
+	d1, m1, _ := buildWithIntel(t, k, 7, IntelInput{SSVC: testSSVC(100, day1)}, "", nil)
+	// 80 of 100 records is under the 90 % floor: refused, the previous copy
+	// is carried with its older data date.
+	d2, m2, notes := buildWithIntel(t, k, 8, IntelInput{SSVC: testSSVC(80, day2)}, d1, m1)
+	got, err := VerifyIntel(d2, verifiedKeySet(t, k), 8)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s := got.Stream("ssvc"); s.File.Records != 100 || !s.AsOf.Equal(day1) || s.File.SHA256 != m1.Stream("ssvc").File.SHA256 {
+		t.Errorf("shrunk copy replaced the previous: %+v", s)
+	}
+	if !strings.Contains(strings.Join(notes, "\n"), "truncated") {
+		t.Errorf("notes %v", notes)
+	}
+	// A build that did not produce SSVC at all (no CVE List read) carries it.
+	d3, _, _ := buildWithIntel(t, k, 9, IntelInput{KEV: testKEV(600, day2)}, d2, m2)
+	got, err = VerifyIntel(d3, verifiedKeySet(t, k), 9)
+	if err != nil || got.Stream("ssvc") == nil || got.Stream("ssvc").File.Records != 100 {
+		t.Fatal(got, err)
+	}
+	// A within-guard newer copy is published.
+	d4, _, _ := buildWithIntel(t, k, 10, IntelInput{SSVC: testSSVC(95, day2)}, d3, got)
+	got, err = VerifyIntel(d4, verifiedKeySet(t, k), 10)
+	if err != nil || got.Stream("ssvc").File.Records != 95 || !got.Stream("ssvc").AsOf.Equal(day2) {
+		t.Fatal(got, err)
+	}
+}
+
+func TestReadSSVCRefusals(t *testing.T) {
+	line := func(id, ex string) string {
+		return fmt.Sprintf(`{"cve":%q,"exploitation":%q,"updated":"2025-03-01T10:00:00Z"}`, id, ex)
+	}
+	cases := map[string][]string{
+		"unknown value": {line("CVE-2025-00001", "weaponised")},
+		"bad id":        {line("GHSA-1", "poc")},
+		"unsorted":      {line("CVE-2025-00002", "poc"), line("CVE-2025-00001", "poc")},
+		"duplicate":     {line("CVE-2025-00001", "poc"), line("CVE-2025-00001", "poc")},
+		"extra field":   {`{"cve":"CVE-2025-00001","exploitation":"poc","updated":"2025-03-01T10:00:00Z","body":"x"}`},
+	}
+	for name, lines := range cases {
+		dir := t.TempDir()
+		raw := strings.Join(lines, "\n") + "\n"
+		if err := writeRawGz(filepath.Join(dir, IntelFileName("ssvc")), raw); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := ReadSSVC(dir, &IntelStream{Name: "ssvc", File: File{Name: IntelFileName("ssvc"), Records: len(lines)}}); err == nil {
+			t.Errorf("%s accepted", name)
+		}
+	}
+}
+
+func writeRawGz(path, s string) error {
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	zw := gzip.NewWriter(f)
+	if _, err := zw.Write([]byte(s)); err != nil {
+		return err
+	}
+	if err := zw.Close(); err != nil {
+		return err
+	}
+	return f.Close()
 }
