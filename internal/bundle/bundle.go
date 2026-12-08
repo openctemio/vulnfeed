@@ -448,10 +448,11 @@ func Sign(dir string, priv ed25519.PrivateKey, keyset []byte, pinnedRoot string,
 		{unsignedAliasesManifest, AliasesManifestFile, AliasesManifestPayloadType},
 		{unsignedVulnIDsManifest, VulnIDsManifestFile, VulnIDsManifestPayloadType},
 		{unsignedIntelManifest, IntelManifestFile, IntelManifestPayloadType},
+		{unsignedExploitsState, ExploitsStateFile, ExploitsStatePayloadType},
 	}
 	for _, p := range pairs {
 		payload, err := os.ReadFile(filepath.Join(dir, p.in))
-		if errors.Is(err, os.ErrNotExist) && (p.in == "delta.manifest.json" || p.in == unsignedAliasesManifest || p.in == unsignedVulnIDsManifest || p.in == unsignedIntelManifest) {
+		if errors.Is(err, os.ErrNotExist) && (p.in == "delta.manifest.json" || p.in == unsignedAliasesManifest || p.in == unsignedVulnIDsManifest || p.in == unsignedIntelManifest || p.in == unsignedExploitsState) {
 			continue
 		}
 		if err != nil {

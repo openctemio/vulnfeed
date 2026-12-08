@@ -1,6 +1,7 @@
 package bundle
 
-// The exploitation signals (CISA KEV, FIRST EPSS and the CISA ADP SSVC) travel next to the
+// The exploitation signals (CISA KEV, FIRST EPSS, the CISA ADP SSVC and the
+// exploit evidence) travel next to the
 // bundle as a signed side manifest, intel.manifest.dsse.json, in the same
 // way as the alias dictionary and the vulnerability id map: it names one
 // entries file per stream (SHA-256, size, records) and carries the bundle
@@ -27,6 +28,7 @@ import (
 
 	"github.com/openctemio/vulnfeed/internal/card"
 	"github.com/openctemio/vulnfeed/internal/dsse"
+	"github.com/openctemio/vulnfeed/internal/exploits"
 	"github.com/openctemio/vulnfeed/internal/intel"
 )
 
@@ -95,6 +97,9 @@ type IntelInput struct {
 	// SSVC is the CISA ADP SSVC state of the CVE List, nil when this build
 	// did not read the CVE List or the state failed its checks.
 	SSVC *intel.SSVC
+	// Exploits is the exploit evidence stream, nil when this build did not
+	// collect it or no source gave an entry.
+	Exploits *exploits.Stream
 	// Cards are the published (reviewed or withdrawn) advisory cards, nil
 	// when the build was not given a cards directory. They are already
 	// checked against the previous release (card.CheckSuccessor).
@@ -179,6 +184,17 @@ func WriteIntel(dir string, sequence uint64, now time.Time, in IntelInput, prevD
 	if in.SSVC != nil {
 		x := in.SSVC
 		cands = append(cands, fresh{name: intel.StreamSSVC, asOf: x.AsOf, version: x.Version, n: len(x.Entries), fill: func(enc *json.Encoder) error {
+			for _, r := range x.Entries {
+				if err := enc.Encode(r); err != nil {
+					return err
+				}
+			}
+			return nil
+		}})
+	}
+	if in.Exploits != nil {
+		x := in.Exploits
+		cands = append(cands, fresh{name: exploits.StreamName, asOf: x.AsOf, version: x.Version, n: len(x.Entries), fill: func(enc *json.Encoder) error {
 			for _, r := range x.Entries {
 				if err := enc.Encode(r); err != nil {
 					return err
@@ -397,9 +413,41 @@ func ReadSSVC(dir string, s *IntelStream) ([]intel.SSVCEntry, error) {
 	return out, err
 }
 
+// ReadExploits reads and validates the exploits stream of a verified
+// manifest. Entries are decoded strictly (a line with any field the schema
+// does not name, such as a title, a description or code, is refused), each
+// is checked by exploits.ValidEntry, and keys must be strictly ascending.
+func ReadExploits(dir string, s *IntelStream) ([]exploits.Entry, error) {
+	var out []exploits.Entry
+	err := eachLine(filepath.Join(dir, s.File.Name), func(line []byte) error {
+		var e exploits.Entry
+		if err := strictLine(line, &e); err != nil {
+			return fmt.Errorf("intel: exploits entry: %w", err)
+		}
+		if err := exploits.ValidEntry(e); err != nil {
+			return err
+		}
+		if len(out) > 0 && !exploits.Less(out[len(out)-1], e) {
+			return fmt.Errorf("intel: exploits entry %s %s %q is repeated or out of order", e.CVE, e.Source, e.Ref)
+		}
+		if len(out) >= exploits.MaxEntries {
+			return errors.New("intel: too many exploits entries")
+		}
+		out = append(out, e)
+		return nil
+	})
+	if err == nil && len(out) != s.File.Records {
+		err = fmt.Errorf("intel: %d exploits entries, the manifest says %d", len(out), s.File.Records)
+	}
+	return out, err
+}
+
 func attributionOf(stream string) string {
-	if stream == card.StreamName {
+	switch stream {
+	case card.StreamName:
 		return card.Attribution
+	case exploits.StreamName:
+		return exploits.Attribution
 	}
 	return intel.Attribution(stream)
 }

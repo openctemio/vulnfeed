@@ -42,7 +42,7 @@ never sees it.
 sequenceDiagram
   autonumber
   box Sources, read over HTTPS only
-  participant SRC as NVD, CVE List (with the CISA ADP SSVC values), CISA KEV, FIRST EPSS, advisory database
+  participant SRC as NVD, CVE List (with the CISA ADP SSVC values), CISA KEV, FIRST EPSS, advisory database, exploit evidence sources
   end
   box vulnfeed-bundles workflow
   participant PF as preflight (publish environment)
@@ -56,7 +56,7 @@ sequenceDiagram
   B->>SRC: collect.Build reads NVD and CVE List changes since the previous build
   B->>B: merge, collect.Aliases, Snapshot.Validate, removal guard 2 percent
   B->>B: bundle.Write snapshot, delta and v2 chunks, WriteAliases
-  B->>SRC: buildVulnIDs (advisory database), buildIntel (KEV, EPSS, SSVC)
+  B->>SRC: buildVulnIDs (advisory database), buildIntel (KEV, EPSS, SSVC, exploit evidence)
   B->>B: a failed side source is skipped or carried forward, never fails the build
   B->>P: upload-artifact out/ (unsigned)
   P->>P: vulnfeed sign: key must be listed in the key set, DSSE-sign pointer and manifests, copy the key set
@@ -67,7 +67,7 @@ sequenceDiagram
 
 - `vulnfeed sign` refuses a key that is not in the key set the pinned root
   signed (`bundle.Sign`). Optional manifests (delta, aliases, vulnerability
-  ids, KEV and EPSS) are signed when present.
+  ids, KEV and EPSS, the exploits source state) are signed when present.
 - `--allow-mass-change` (the workflow's `allow_mass_change` input) is the only
   way past the removal guard; use it only after checking the source.
 - Platforms read `releases/latest`, which never names a draft, so a
@@ -102,7 +102,8 @@ on docs.openctem.io.
 | `vulnids.manifest.dsse.json` | optional signed manifest of the vulnerability id alias map (see below) |
 | `vulnids.jsonl.gz` | the vulnerability id alias map: GHSA / OSV advisory id → the one CVE it aliases |
 | `intel.manifest.dsse.json` | optional signed side manifest of the exploitation signals (see "KEV and EPSS side manifest") |
-| `intel-kev.jsonl.gz`, `intel-epss.jsonl.gz`, `intel-ssvc.jsonl.gz` | the CISA KEV catalog, the FIRST EPSS scores and the CISA ADP SSVC values, one entries file per stream |
+| `intel-kev.jsonl.gz`, `intel-epss.jsonl.gz`, `intel-ssvc.jsonl.gz`, `intel-exploits.jsonl.gz` | the CISA KEV catalog, the FIRST EPSS scores, the CISA ADP SSVC values and the exploit evidence, one entries file per stream |
+| `exploits-state.dsse.json` | signed collector state of the exploit evidence sources (cache validators, last read, count and status per source); read by the next build, not by platforms |
 | `latest.v2.dsse.json` | bundle v2: signed pointer that pins the digest of each v2 manifest |
 | `snapshot.v2.manifest.dsse.json`, `delta.v2.manifest.dsse.json` | bundle v2: signed manifests listing, per record stream (`products`, `vulns`, `ranges`), the chunks with SHA-256, sizes, record counts and first and last record id |
 | `sha256-<hex>.jsonl.gz` | bundle v2 chunks: gzip JSON Lines of the same records as v1, named by their digest |
@@ -153,6 +154,10 @@ each source are in `NOTICE`.
 | `kev` | CISA Known Exploited Vulnerabilities catalog (`www.cisa.gov`, then the cisagov mirror on GitHub when the first refuses the runner) | CVE id, vendor, product, name, description, date added, due date, ransomware use, notes, CWEs | Every release (full list, about 1.5 thousand rows) | Work of the U.S. government (public domain) | Fewer than 500 entries refused; fewer than 90 percent of the previous release's count refused; at most 20,000 |
 | `epss` | FIRST EPSS (`epss.empiricalsecurity.com`, daily gzipped CSV) | CVE id, score, percentile | Read once a day; a build whose previous release holds scores from the last 20 hours carries them forward | "EPSS, Forum of Incident Response and Security Teams" (first.org/epss) | Fewer than 100,000 rows refused; fewer than 90 percent of the previous count refused; at most 1,500,000 |
 | `ssvc` | CISA ADP container of the CVE List records (CISA Vulnrichment) | CVE id, exploitation (`none`, `poc`, `active`), automatable, technical impact, and the container's update time. Another ADP's SSVC is ignored | Every release: the previous stream plus the CVE List records read that hour; a first release reads the baseline | "CISA Vulnrichment" (github.com/cisagov/vulnrichment) | Fewer than 5,000 entries refused; more than 400,000 refused; an unknown exploitation value drops the entry |
+| `exploits` | Metasploit Framework module metadata (`rapid7/metasploit-framework`, `db/modules_metadata_base.json`) | CVE id, module full name, module type (`exploit` gives tier `weaponised`, `auxiliary` gives `poc_public`), rank, disclosure date, link to the module file | Every release, conditional request (unchanged: 304, nothing downloaded) | BSD-3-Clause | Fewer than 1,500 entries refused; more than 60,000 refused; a module naming more than 10 CVEs left out |
+| `exploits` | nuclei-templates (`projectdiscovery/nuclei-templates`, `cves.json`) | CVE id, template path, protocol directory, link to the template (tier `poc_public`) | As above | MIT | Fewer than 2,500 entries refused; more than 60,000 refused |
+| `exploits` | Exploit-DB (`files_exploits.csv` of the Exploit-DB repository on GitLab) | Facts and a link only: Exploit-DB id, CVE id, publication date, type, platform, verified flag (verified gives `poc_public`, unverified `poc_claimed`). Never the title, the author or the exploit itself | As above | Facts and links only (the repository is GPL-2.0-or-later; the site's terms do not allow copying its content) | Fewer than 15,000 entries refused; more than 200,000 refused; an entry naming more than 10 CVEs left out |
+| `exploits` | PoC-in-GitHub (`nomi-sec/PoC-in-GitHub`, `README.md` index) | CVE id and the `owner/repository` name of each listed repository, with its GitHub link (tier `poc_claimed`, low weight: not reviewed, may be fake) | As above | CC0-1.0 | Fewer than 10,000 entries refused; more than 400,000 refused; at most 20 repositories per CVE |
 | `vulnids`: advisory id map | GitHub Advisory Database, reviewed advisories (`github/advisory-database`) | Advisory id (GHSA, or an OSV id such as `PYSEC-`, `GO-`, `RUSTSEC-`) and the one CVE it aliases. Nothing else | Every release, one streamed read of the default branch | CC-BY 4.0; the map is a derived work | An advisory that names two or more CVEs, or whose copies disagree, is omitted; withdrawn advisories are omitted; a failed read publishes the release without the map |
 | `cards`: advisory cards | Written and reviewed by hand in this repository (`cards/`) | The card as written, each fact citing its public sources | Every release that has cards | The cards are this project's own text; the cited sources keep their terms | Schema and size checks; a card is never dropped or changed without a new revision; cards in review are never published (see "Advisory cards") |
 | `aliases`: product names | Derived from the CVE List records and NVD products | CNA vendor and product names mapped to a canonical CPE product | Every release; the version only grows | Derived from the sources above | Learned entries need repeated agreeing evidence; curated entries win (see "Alias dictionary") |
@@ -169,6 +174,15 @@ Guards in common:
   fails the build: the previous release's verified copy is carried forward
   with its older data date and its old fetch time, so a platform can see how
   old it is. If there is no previous copy the stream is left out.
+- **Per source, for `exploits`.** The floor, cap and 90 percent shrink guard
+  apply to each of its four sources separately: a refused or unreadable source
+  keeps its previous entries (with their old `last_seen` date) while the others
+  are refreshed. Each source is read with a conditional request (the ETag or
+  Last-Modified of the last accepted answer, kept in the signed
+  `exploits-state.dsse.json`), so an unchanged source costs a 304. Hosts:
+  `raw.githubusercontent.com` (Metasploit, nuclei-templates, PoC-in-GitHub)
+  and `gitlab.com` (Exploit-DB), each source limited to its own host,
+  redirects included.
 - **Not collected.** OSV package ecosystems are not collected yet (they need
   package products in the record format).
 
@@ -297,7 +311,7 @@ Apache-2.0 (the code). The data keeps its sources' terms; see `NOTICE`.
 
 ## KEV and EPSS side manifest
 
-What: an optional signed side manifest with three streams (the third, `ssvc`, is described below): the CISA Known
+What: an optional signed side manifest with these streams (`ssvc` and `exploits` are described below, `cards` in "Advisory cards"): the CISA Known
 Exploited Vulnerabilities catalog (`kev`, full list every release, about
 1.5 thousand rows) and the FIRST EPSS scores (`epss`, full file, about 400
 thousand rows). The corpus format stays v1, so a platform that does not know
@@ -342,12 +356,34 @@ Files, next to the release:
   with the stream, or one whose previous stream does not verify, reads the CVE
   List baseline to fill it. Fewer than 5,000 entries is refused as truncated,
   more than 400,000 is refused. Attribution: "CISA Vulnrichment".
+- `intel-exploits.jsonl.gz`: gzip JSON Lines sorted by `cve`, `source`, `ref`,
+  one entry per piece of public exploit evidence for a CVE:
+  `{"cve":"CVE-2017-0144","source":"metasploit","tier":"weaponised","ref":"exploit/windows/smb/ms17_010_eternalblue","url":"https://github.com/rapid7/metasploit-framework/blob/master/modules/exploits/windows/smb/ms17_010_eternalblue.rb","kind":"exploit","rank":"great","published":"2017-03-14","first_seen":"2026-12-08","last_seen":"2026-12-08"}`.
+  Facts and links only: there is no field for a title, a description or any
+  exploit code, and readers decode the lines strictly, so a line with any
+  other field is refused. `source` is `metasploit`, `nuclei`, `exploitdb` or
+  `pocgithub`; `tier` is `weaponised` (a Metasploit exploit module),
+  `poc_public` (a Metasploit auxiliary module, a nuclei template, a verified
+  Exploit-DB entry) or `poc_claimed` (an unverified Exploit-DB entry, a
+  PoC-in-GitHub repository: low weight, not reviewed); the tier always follows
+  from the source and its facts, and readers check that. `ref` is the
+  source's own id (module full name, template path, Exploit-DB id,
+  `owner/repository`) and `url` is built from it, never taken from the
+  source. Optional facts: `kind` (Metasploit module type, nuclei protocol
+  directory, Exploit-DB type), `platform` (Exploit-DB), `rank` (Metasploit),
+  `verified` (Exploit-DB), `published` (the source's own date). `first_seen`
+  and `last_seen` are the UTC dates the collector first and last read the
+  entry from its source, so a platform can tell new evidence (and how current
+  each source is) without the state file. The stream's `as_of` moves forward
+  only when the entries change. About 66 thousand entries for 42 thousand
+  CVEs (about 1.1 MB compressed) in December 2026.
 
 Guarantees:
 
 - Every record is validated before signing (id shape, ranges, no duplicate,
   size caps). A KEV catalog under 500 entries, an EPSS file under 100,000
-  rows or an SSVC stream under 5,000 entries is refused as truncated.
+  rows or an SSVC stream under 5,000 entries is refused as truncated; each
+  `exploits` source has its own floor (see "Sources").
 - A snapshot under 90 % of the previous release's record count is refused,
   and so is a data date older than the previous release's.
 - A refused or unreadable source is not published: the previous release's
@@ -357,7 +393,7 @@ Guarantees:
   record of every stream it knows (an unknown stream is reported and skipped).
 - Attribution of both sources is in `NOTICE`, in the release notes and in the
   signed `attribution` of each stream. `vulnfeed build --intel=false` leaves the
-  streams out.
+  streams out; `--exploits=false` leaves out only the exploit evidence.
 
 ## Advisory cards
 

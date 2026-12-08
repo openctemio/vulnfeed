@@ -38,6 +38,33 @@ CISA Vulnrichment (SSVC decision points)
   Only these values and the container's date are carried in the signed side
   manifest (intel-ssvc.jsonl.gz), with this attribution: "CISA Vulnrichment".
 
+Exploit evidence (intel-exploits.jsonl.gz)
+  The exploits stream carries facts and links only (ids, CVE ids, dates,
+  closed-vocabulary facts and URLs built from the ids); no titles,
+  descriptions or exploit code from any source.
+
+  Metasploit Framework module metadata
+  (https://github.com/rapid7/metasploit-framework, db/modules_metadata_base.json)
+    Copyright (C) 2006-2026, Rapid7, Inc. All rights reserved.
+    Licensed under the 3-clause BSD license:
+    https://github.com/rapid7/metasploit-framework/blob/master/COPYING
+    Taken: module full name, type, rank, disclosure date and CVE references.
+
+  nuclei-templates (https://github.com/projectdiscovery/nuclei-templates, cves.json)
+    Licensed under the MIT License:
+    https://github.com/projectdiscovery/nuclei-templates/blob/main/LICENSE.md
+    Taken: template path and CVE id.
+
+  Exploit-DB (https://www.exploit-db.com)
+    Facts and links only: Exploit-DB id, CVE ids, publication date, type,
+    platform, verified flag, and a link to the entry. Titles, authors and
+    exploit files are never taken.
+
+  PoC-in-GitHub (https://github.com/nomi-sec/PoC-in-GitHub)
+    Licensed under CC0 1.0:
+    https://creativecommons.org/publicdomain/zero/1.0/
+    Taken: CVE id and the owner/repository name of each listed repository.
+
 Planned source (not yet in the bundles):
 
 OSV
