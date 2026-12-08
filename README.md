@@ -141,6 +141,39 @@ run on.
 
 ## Sources
 
+Every stream of the feed, with its upstream, the fields taken, how often it
+is refreshed, its licence or attribution and the guards that protect the
+release. Only the hosts named here are contacted, over HTTPS. The terms of
+each source are in `NOTICE`.
+
+| Stream | Upstream | Fields taken | Refresh | Licence or attribution | Guards |
+|---|---|---|---|---|---|
+| Corpus: CVE records and ranges | NVD CVE API 2.0 | CVE id, state, dates, description, CVSS score and vector, severity, CWEs, CPE configurations as ranges | Release every hour; NVD read at most every 2 hours (`--nvd-min-interval`) | Work of the U.S. government; NVD terms of use. "This product uses data from the NVD API but is not endorsed or certified by the NVD." | Every record validated; a release that would drop more than 2 percent of the stored ranges (at least 500) is refused unless `--allow-mass-change` is set; a failed NVD read keeps the NVD cursor |
+| Corpus: CVE records and ranges | CVE List (CVE JSON 5.x, `CVEProject/cvelistV5`) | CNA record: state, description, dates, CNA score, CWEs, affected products and versions as ranges | Every hour: records changed by commits since the previous build; the daily baseline archive for a first build or a large window | CVE Program terms of use; CVE is a registered trademark of The MITRE Corporation | Each record checked against its git blob id; the baseline checked against its published SHA-256; same removal guard as above |
+| `kev` | CISA Known Exploited Vulnerabilities catalog (`www.cisa.gov`, then the cisagov mirror on GitHub when the first refuses the runner) | CVE id, vendor, product, name, description, date added, due date, ransomware use, notes, CWEs | Every release (full list, about 1.5 thousand rows) | Work of the U.S. government (public domain) | Fewer than 500 entries refused; fewer than 90 percent of the previous release's count refused; at most 20,000 |
+| `epss` | FIRST EPSS (`epss.empiricalsecurity.com`, daily gzipped CSV) | CVE id, score, percentile | Read once a day; a build whose previous release holds scores from the last 20 hours carries them forward | "EPSS, Forum of Incident Response and Security Teams" (first.org/epss) | Fewer than 100,000 rows refused; fewer than 90 percent of the previous count refused; at most 1,500,000 |
+| `ssvc` | CISA ADP container of the CVE List records (CISA Vulnrichment) | CVE id, exploitation (`none`, `poc`, `active`), automatable, technical impact, and the container's update time. Another ADP's SSVC is ignored | Every release: the previous stream plus the CVE List records read that hour; a first release reads the baseline | "CISA Vulnrichment" (github.com/cisagov/vulnrichment) | Fewer than 5,000 entries refused; more than 400,000 refused; an unknown exploitation value drops the entry |
+| `vulnids`: advisory id map | GitHub Advisory Database, reviewed advisories (`github/advisory-database`) | Advisory id (GHSA, or an OSV id such as `PYSEC-`, `GO-`, `RUSTSEC-`) and the one CVE it aliases. Nothing else | Every release, one streamed read of the default branch | CC-BY 4.0; the map is a derived work | An advisory that names two or more CVEs, or whose copies disagree, is omitted; withdrawn advisories are omitted; a failed read publishes the release without the map |
+| `cards`: advisory cards | Written and reviewed by hand in this repository (`cards/`) | The card as written, each fact citing its public sources | Every release that has cards | The cards are this project's own text; the cited sources keep their terms | Schema and size checks; a card is never dropped or changed without a new revision; cards in review are never published (see "Advisory cards") |
+| `aliases`: product names | Derived from the CVE List records and NVD products | CNA vendor and product names mapped to a canonical CPE product | Every release; the version only grows | Derived from the sources above | Learned entries need repeated agreeing evidence; curated entries win (see "Alias dictionary") |
+
+Guards in common:
+
+- **Size floor.** Each side stream has an absolute minimum and maximum record
+  count. A response under the floor is treated as a truncated or emptied
+  source and is not published.
+- **Shrink guard.** A side stream under 90 percent of the previous release's
+  record count is refused, and so is a data date older than the previous
+  release's. For the corpus, the removal guard above applies.
+- **Carry forward on failure.** A refused or unreadable side source never
+  fails the build: the previous release's verified copy is carried forward
+  with its older data date and its old fetch time, so a platform can see how
+  old it is. If there is no previous copy the stream is left out.
+- **Not collected.** OSV package ecosystems are not collected yet (they need
+  package products in the record format).
+
+Details of how the corpus sources are read and merged:
+
 | Source | What it gives | How it is read |
 |---|---|---|
 | NVD CVE API 2.0 | CVE records, CPE configurations (ranges with source `nvd`), scores | CVEs modified since the previous build, in windows of at most 120 days; at most every two hours (`--nvd-min-interval`), a build in between keeps the NVD cursor |
