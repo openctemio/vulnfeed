@@ -164,6 +164,11 @@ func cmdBuild(ctx context.Context, args []string) error {
 	if err != nil {
 		return err
 	}
+	if !*mass {
+		if err := collect.CheckMassChange(prev, next); err != nil {
+			return err
+		}
+	}
 	if err := next.Validate(); err != nil {
 		return err
 	}

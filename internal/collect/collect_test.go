@@ -116,11 +116,34 @@ func TestGuardRefusesMassRemoval(t *testing.T) {
 	}
 	// Every range replaced: 600 removed, over the 500 floor.
 	p := &fakePager{pages: [][]nvd.Record{withdrawn}}
-	if _, err := Build(context.Background(), prev, p, Options{Now: now}); err == nil || !strings.Contains(err.Error(), "refusing") {
+	next, err := Build(context.Background(), prev, p, Options{Now: now})
+	if err != nil {
+		t.Fatalf("build: %v", err)
+	}
+	if err := CheckMassChange(prev, next); err == nil || !strings.Contains(err.Error(), "refusing") {
 		t.Fatalf("guard: %v", err)
 	}
-	p = &fakePager{pages: [][]nvd.Record{withdrawn}}
-	if _, err := Build(context.Background(), prev, p, Options{Now: now, AllowMassChange: true}); err != nil {
-		t.Fatalf("override: %v", err)
+}
+
+// A CVE List baseline re-read gives every range its CNA name product again;
+// the alias remap points them back at the canonical product. The guard runs
+// after the remap, so a correct baseline build is not refused.
+func TestGuardCountsAfterAliasRemap(t *testing.T) {
+	prev := bundle.NewSnapshot()
+	next := bundle.NewSnapshot()
+	const canonical = "a:cisco:adaptive_security_appliance_software"
+	const byName = "a:cisco:cisco_adaptive_security_appliance_software"
+	for i := 0; i < 600; i++ {
+		id := fmt.Sprintf("CVE-2025-%05d", i)
+		v := model.Vuln{ID: id}
+		prev.SetVuln(v, []model.Range{{Vuln: id, Product: "cpe:" + canonical, Scheme: "generic", Exact: "9.12.1", Source: "cve5"}}, nil)
+		next.SetVuln(v, []model.Range{{Vuln: id, Product: "cpe:" + byName, Scheme: "generic", Exact: "9.12.1", Source: "cve5"}}, nil)
+	}
+	if err := CheckMassChange(prev, next); err == nil {
+		t.Fatal("before the remap every range reads as removed")
+	}
+	Remap(next, map[string]string{byName: canonical})
+	if err := CheckMassChange(prev, next); err != nil {
+		t.Fatalf("after the remap: %v", err)
 	}
 }
