@@ -60,6 +60,7 @@ var (
 	recordPath   = regexp.MustCompile(`^cves/[0-9]{4}/[0-9]{1,15}xxx/CVE-[0-9]{4}-[0-9]{4,19}\.json$`)
 	recordName   = regexp.MustCompile(`(^|/)CVE-[0-9]{4}-[0-9]{4,19}\.json$`)
 	baselineName = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})_all_CVEs_at_midnight\.zip\.zip$`)
+	deltaName    = regexp.MustCompile(`^([0-9]{4}-[0-9]{2}-[0-9]{2})_delta_CVEs_at_(?:([0-9]{2})00Z|(end_of_day))\.zip$`)
 	shaPattern   = regexp.MustCompile(`^[0-9a-f]{40}$`)
 	repoPattern  = regexp.MustCompile(`^[A-Za-z0-9_.-]{1,100}/[A-Za-z0-9_.-]{1,100}$`)
 )
@@ -238,11 +239,22 @@ type changedFile struct {
 	name, blob, commit string
 }
 
-// Changed reads every record changed by commits in [from, to) and calls fn
-// with each, in file name order. A record that fails to decode is logged
+// Changed reads every record changed in [from, to) and calls fn with each:
+// from the release delta archives where they cover the window, the rest from
+// the commits (in file name order). A record that fails to decode is logged
 // and skipped; one whose bytes do not match the committed blob fails the
 // read.
 func (c *Client) Changed(ctx context.Context, from, to time.Time, fn func(Record)) error {
+	// The release delta archives first (see delta.go): they cover a window
+	// of hours or days with a few downloads. Whatever they do not cover, or
+	// all of it when the listing or an archive fails, comes from the
+	// commits API below.
+	if covered, err := c.changedFromDeltas(ctx, from, to, fn); err != nil {
+		c.logf("cve5: release deltas unavailable (%v); reading the commits", err)
+	} else if covered.After(from) {
+		c.logf("cve5: release deltas cover %s to %s", from.UTC().Format(time.RFC3339), covered.UTC().Format(time.RFC3339))
+		from = covered
+	}
 	files, err := c.changedFiles(ctx, from, to)
 	if err != nil {
 		return err
