@@ -154,21 +154,31 @@ func Build(ctx context.Context, prev *bundle.Snapshot, pager Pager, opt Options)
 			}
 		}
 	}
-	if prev != nil && !opt.AllowMassChange {
-		_, _, removed := bundle.Changed(prev, next)
-		total := 0
-		for _, rs := range prev.Ranges {
-			total += len(rs)
-		}
-		limit := int(float64(total) * maxRemovedShare)
-		if limit < minRemovedLimit {
-			limit = minRemovedLimit
-		}
-		if removed > limit {
-			return nil, fmt.Errorf("refusing to publish: %d ranges removed, over the limit of %d (rerun with --allow-mass-change after checking the source)", removed, limit)
-		}
-	}
 	return next, next.Validate()
+}
+
+// CheckMassChange refuses a build that removes more ranges than the guard
+// allows. It runs after the alias remap (Aliases): a CVE List baseline
+// re-reads every record with its CNA name products, which the remap then
+// points back at their canonical CPE products, so a check before the remap
+// counts every remapped range as removed and refuses a correct build.
+func CheckMassChange(prev, next *bundle.Snapshot) error {
+	if prev == nil {
+		return nil
+	}
+	_, _, removed := bundle.Changed(prev, next)
+	total := 0
+	for _, rs := range prev.Ranges {
+		total += len(rs)
+	}
+	limit := int(float64(total) * maxRemovedShare)
+	if limit < minRemovedLimit {
+		limit = minRemovedLimit
+	}
+	if removed > limit {
+		return fmt.Errorf("refusing to publish: %d ranges removed, over the limit of %d (rerun with --allow-mass-change after checking the source)", removed, limit)
+	}
+	return nil
 }
 
 // readCVEList applies the CVE List records changed since the cursor; with
