@@ -2,7 +2,7 @@ module github.com/openctemio/vulnfeed
 
 go 1.27.0
 
-toolchain go1.27.4
+toolchain go1.27.5
 
 require github.com/openctemio/contract/transfer v1.0.1
 
