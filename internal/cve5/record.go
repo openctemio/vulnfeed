@@ -136,6 +136,10 @@ type Record struct {
 	// Affected is the CNA's affected list in full; ADP the ADP containers.
 	Affected []Affected
 	ADP      []ADP
+	// CNAOrg is the CVE Program organisation id of the CNA that published
+	// the record (its short name when the id is absent): the alias learner
+	// counts evidence per independent source.
+	CNAOrg   string
 	Rejected bool
 	// TooManyRanges: more statements than a bundle carries; the record is
 	// kept with its previous ranges.
@@ -280,6 +284,10 @@ func Convert(c cveJSON) (Record, bool, error) {
 	v.CWEs = cwes(cna)
 	rec.References = references(cna)
 	rec.Affected = affectedList(cna.Affected)
+	rec.CNAOrg = model.CleanText(cna.ProviderMetadata.OrgID, MaxRawField)
+	if rec.CNAOrg == "" {
+		rec.CNAOrg = model.CleanText(cna.ProviderMetadata.ShortName, MaxRawField)
+	}
 	for i, a := range c.Containers.ADP {
 		if i >= MaxADP {
 			break

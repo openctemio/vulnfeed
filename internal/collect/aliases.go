@@ -21,7 +21,7 @@ func observe(state map[string]alias.Obs, s *bundle.Snapshot, rec cve5.Record) {
 	}
 	var adp []alias.Item
 	for _, a := range rec.ADP {
-		adp = append(adp, items(a.Affected)...)
+		adp = append(adp, items(a.Affected, a.OrgID)...)
 	}
 	var nvdKeys []string
 	for _, r := range s.Ranges[id] {
@@ -29,13 +29,13 @@ func observe(state map[string]alias.Obs, s *bundle.Snapshot, rec cve5.Record) {
 			nvdKeys = append(nvdKeys, strings.TrimPrefix(r.Product, "cpe:"))
 		}
 	}
-	state[id] = alias.Observe(id, items(rec.Affected), adp, nvdKeys)
+	state[id] = alias.Observe(id, items(rec.Affected, rec.CNAOrg), adp, nvdKeys)
 }
 
-func items(in []cve5.Affected) []alias.Item {
+func items(in []cve5.Affected, org string) []alias.Item {
 	out := make([]alias.Item, 0, len(in))
 	for _, a := range in {
-		it := alias.Item{Vendor: a.Vendor, Product: a.Product, PackageName: a.PackageName}
+		it := alias.Item{Vendor: a.Vendor, Product: a.Product, PackageName: a.PackageName, Org: org}
 		for _, c := range a.CPEs {
 			if p, err := nvd.ParseCPE(c); err == nil && !strings.Contains(p.Product, ":") {
 				it.CPEs = append(it.CPEs, p.Part+":"+p.Vendor+":"+p.Product)

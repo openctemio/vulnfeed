@@ -170,6 +170,16 @@ func ReadAliasState(dir string, m *AliasManifest) (map[string]alias.Obs, error) 
 				return fmt.Errorf("aliases: state of %s", o.ID)
 			}
 		}
+		// Sources are absent (a state from before they were recorded) or
+		// one per pair.
+		if len(o.Src) != 0 && len(o.Src) != len(o.Pairs) {
+			return fmt.Errorf("aliases: state of %s", o.ID)
+		}
+		for _, s := range o.Src {
+			if !alias.ValidSource(s) {
+				return fmt.Errorf("aliases: state of %s", o.ID)
+			}
+		}
 		for _, k := range append(append([]string{}, o.Names...), o.CPEs...) {
 			if !alias.ValidCPEKey(k) {
 				return fmt.Errorf("aliases: state of %s", o.ID)

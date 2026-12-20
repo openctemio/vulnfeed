@@ -94,7 +94,7 @@ func state(obs ...Obs) map[string]Obs {
 }
 
 func pair(id, name, cpe string) Obs {
-	return Obs{ID: id, Names: []string{name}, Pairs: [][2]string{{name, cpe}}}
+	return Obs{ID: id, Names: []string{name}, Pairs: [][2]string{{name, cpe}}, Src: []string{SourceNVD}}
 }
 
 func TestBuildLearnsWithThresholds(t *testing.T) {

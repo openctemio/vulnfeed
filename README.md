@@ -160,7 +160,7 @@ each source are in `NOTICE`.
 | `exploits` | PoC-in-GitHub (`nomi-sec/PoC-in-GitHub`, `README.md` index) | CVE id and the `owner/repository` name of each listed repository, with its GitHub link (tier `poc_claimed`, low weight: not reviewed, may be fake) | As above | CC0-1.0 | Fewer than 10,000 entries refused; more than 400,000 refused; at most 20 repositories per CVE |
 | `vulnids`: advisory id map | GitHub Advisory Database, reviewed advisories (`github/advisory-database`) | Advisory id (GHSA, or an OSV id such as `PYSEC-`, `GO-`, `RUSTSEC-`) and the one CVE it aliases. Nothing else | Every release, one streamed read of the default branch | CC-BY 4.0; the map is a derived work | An advisory that names two or more CVEs, or whose copies disagree, is omitted; withdrawn advisories are omitted; a failed read publishes the release without the map |
 | `cards`: advisory cards | Written and reviewed by hand in this repository (`cards/`) | The card as written, each fact citing its public sources | Every release that has cards | The cards are this project's own text; the cited sources keep their terms | Schema and size checks; a card is never dropped or changed without a new revision; cards in review are never published (see "Advisory cards") |
-| `aliases`: product names | Derived from the CVE List records and NVD products | CNA vendor and product names mapped to a canonical CPE product | Every release; the version only grows | Derived from the sources above | Learned entries need repeated agreeing evidence; curated entries win (see "Alias dictionary") |
+| `aliases`: product names | Derived from the CVE List records and NVD products | CNA vendor and product names mapped to a canonical CPE product | Every release; the version only grows | Derived from the sources above | Learned entries need repeated agreeing evidence from more than one authority; curated entries win (see "Alias dictionary") |
 
 Guards in common:
 
@@ -242,10 +242,19 @@ the canonical CPE product:
 | Basis | Rule |
 |---|---|
 | `curated` | a reviewed entry in `internal/alias/curated.tsv`; never overridden |
-| `learned` | the name and one CPE product appear for the same affected item (its own CPEs, the ADP's CPEs for it, or the only NVD product of a CVE with one unnamed CNA product) in at least 3 CVEs, with at least 90% agreement |
+| `learned` | the name and one CPE product appear for the same affected item (its own CPEs, the ADP's CPEs for it, or the only NVD product of a CVE with one unnamed CNA product) in at least 3 CVEs, with at least 90% agreement, and the evidence is corroborated (see below) |
 | `part` | the same vendor:product is a known CPE product under another part (operating system, hardware) |
 | `variant` | the product name without the vendor's name in front ("Microsoft Edge") or without a generic trailing word ("NX-OS Software") is a known CPE product of the same (or mapped) vendor |
-| `vendor` | the CNA vendor maps to a CPE vendor (curated, or learned from at least 5 CVEs at 90%) and vendor:product is a known CPE product |
+| `vendor` | the CNA vendor maps to a CPE vendor (curated, or learned from at least 5 CVEs at 90% with corroborated evidence) and vendor:product is a known CPE product |
+
+Each piece of learned evidence records its source: the CNA that wrote both
+the name and the CPE (by its organisation id), the ADP that stated the CPE,
+or NVD. A learned mapping is corroborated when NVD or an ADP stated the CPE
+for at least one of its records, or when at least two different CNAs did.
+A mapping that has the support but no corroboration is held: it is not
+applied, and the stats list it (`held`, `top_held` with its sources) so it
+can be reviewed and, if right, added to `curated.tsv`. One CVE authority
+alone therefore cannot repoint a name that other records use.
 
 Every build learns from the CVE List records it reads (kept per CVE in
 `aliases-state.jsonl.gz`, so a record read again replaces its evidence),
