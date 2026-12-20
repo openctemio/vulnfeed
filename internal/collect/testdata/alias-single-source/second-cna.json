@@ -1,0 +1,44 @@
+{
+ "dataType": "CVE_RECORD",
+ "dataVersion": "5.1",
+ "cveMetadata": {
+  "cveId": "CVE-2026-90020",
+  "assignerOrgId": "33333333-3333-4333-8333-333333333333",
+  "assignerShortName": "cna-c",
+  "state": "PUBLISHED",
+  "datePublished": "2026-12-01T10:00:00.000Z",
+  "dateUpdated": "2026-12-01T10:00:00.000Z"
+ },
+ "containers": {
+  "cna": {
+   "providerMetadata": {
+    "orgId": "33333333-3333-4333-8333-333333333333",
+    "shortName": "cna-c"
+   },
+   "descriptions": [
+    {
+     "lang": "en",
+     "value": "Example flaw."
+    }
+   ],
+   "affected": [
+    {
+     "vendor": "Acme",
+     "product": "Widget",
+     "defaultStatus": "unaffected",
+     "versions": [
+      {
+       "version": "0",
+       "status": "affected",
+       "lessThan": "9.0",
+       "versionType": "semver"
+      }
+     ],
+     "cpes": [
+      "cpe:2.3:a:apache:http_server:*:*:*:*:*:*:*:*"
+     ]
+    }
+   ]
+  }
+ }
+}

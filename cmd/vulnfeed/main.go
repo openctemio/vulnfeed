@@ -151,6 +151,13 @@ func cmdBuild(ctx context.Context, args []string) error {
 			opt.ForceBaseline = true
 		}
 	}
+	// A learner state from before evidence sources were recorded holds its
+	// learned names (they count as one source): one baseline read records
+	// the source of every pair.
+	if *cveList && alias.NeedsSources(state) {
+		logf("alias learner state has no evidence sources: reading the CVE List baseline to record them")
+		opt.ForceBaseline = true
+	}
 	if *cveList {
 		c := cve5.NewClient(os.Getenv("GITHUB_TOKEN"))
 		c.Log = logf

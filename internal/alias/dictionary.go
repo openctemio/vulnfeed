@@ -17,6 +17,30 @@ const (
 	minSupport       = 3
 	minVendorSupport = 5
 	minAgreement     = 0.9
+	// minCNASources: a learned mapping whose every pair has the name and
+	// the CPE from the same kind of party, a CNA, needs pairs from at least
+	// this many distinct CNAs. One CVE authority alone could otherwise
+	// repoint the ranges of every record that uses a name. A pair where
+	// NVD or an ADP stated the CPE for the CNA's name is already two
+	// parties and corroborates on its own. A mapping without corroboration
+	// is held: not applied, listed in the stats for review (curated.tsv can
+	// then take it on).
+	minCNASources = 2
+	// TopHeld is how many held mappings the stats list.
+	TopHeld = 100
+)
+
+// Evidence sources of a pair (Obs.Src). A CNA or ADP source carries the
+// publisher's organisation id after the prefix.
+const (
+	SourceCNA = "cna:"
+	SourceADP = "adp:"
+	SourceNVD = "nvd"
+	// SourceLegacy stands for every pair of a state written before sources
+	// were recorded: together they count as one source, so they never
+	// corroborate a mapping on their own. A CVE List baseline read
+	// refreshes them (see NeedsSources).
+	SourceLegacy = "legacy"
 )
 
 // Caps on one observation and on the state.
@@ -35,10 +59,12 @@ const (
 )
 
 // Item is one affected item of a CVE record as the CNA (or an ADP) states
-// it: names as written and the CPE names it lists.
+// it: names as written and the CPE names it lists. Org is the publisher's
+// organisation id (the CNA's or the ADP's).
 type Item struct {
 	Vendor, Product, PackageName string
 	CPEs                         []string // "part:vendor:product"
+	Org                          string
 }
 
 // Obs is what one CVE says about product identity; the state of the
@@ -50,6 +76,9 @@ type Obs struct {
 	// Pairs: a name key and the one CPE product the same record states
 	// for it (evidence for learning).
 	Pairs [][2]string `json:"pairs,omitempty"`
+	// Src is the evidence source of each pair, index for index
+	// (SourceCNA+org, SourceADP+org or SourceNVD).
+	Src []string `json:"src,omitempty"`
 	// CPEs: CPE products the record names (CNA, ADP or NVD).
 	CPEs []string `json:"cpes,omitempty"`
 	// Missing: set when no item names a product (MissingNoProduct,
@@ -69,11 +98,13 @@ func NameKey(vendor, product string) string {
 
 // Observe reduces one CVE to its Obs. cna are the CNA's items, adp the
 // ADP containers' items, nvd the CPE products of the CVE's NVD
-// configurations.
+// configurations. Each pair records its evidence source: the CNA (its own
+// CPE), the ADP that stated the CPE, or NVD.
 func Observe(id string, cna, adp []Item, nvd []string) Obs {
 	o := Obs{ID: id}
 	cpes := map[string]bool{}
 	adpByName := map[string]map[string]bool{}
+	adpOrg := map[[2]string]string{}
 	for _, it := range adp {
 		k := NameKey(it.Vendor, it.Product)
 		for _, c := range validCPEs(it.CPEs) {
@@ -83,6 +114,9 @@ func Observe(id string, cna, adp []Item, nvd []string) Obs {
 					adpByName[k] = map[string]bool{}
 				}
 				adpByName[k][c] = true
+				if cur, ok := adpOrg[[2]string{k, c}]; !ok || it.Org < cur {
+					adpOrg[[2]string{k, c}] = it.Org
+				}
 			}
 		}
 	}
@@ -90,7 +124,14 @@ func Observe(id string, cna, adp []Item, nvd []string) Obs {
 		cpes[c] = true
 	}
 	names := map[string]bool{}
-	pairs := map[[2]string]bool{}
+	// pairs: pair -> source; the first source found is kept (the CNA's own
+	// CPE, then an ADP, then NVD).
+	pairs := map[[2]string]string{}
+	addPair := func(p [2]string, src string) {
+		if _, ok := pairs[p]; !ok {
+			pairs[p] = src
+		}
+	}
 	packages := false
 	for _, it := range cna {
 		k := NameKey(it.Vendor, it.Product)
@@ -104,12 +145,12 @@ func Observe(id string, cna, adp []Item, nvd []string) Obs {
 			}
 			continue
 		}
-		evidence := distinct(own)
-		if len(evidence) == 0 {
-			evidence = keys(adpByName[k])
-		}
-		if len(evidence) == 1 {
-			pairs[[2]string{k, evidence[0]}] = true
+		if evidence := distinct(own); len(evidence) == 1 {
+			addPair([2]string{k, evidence[0]}, SourceCNA+it.Org)
+		} else if len(evidence) == 0 {
+			if ev := keys(adpByName[k]); len(ev) == 1 {
+				addPair([2]string{k, ev[0]}, SourceADP+adpOrg[[2]string{k, ev[0]}])
+			}
 		}
 		if len(own) == 0 {
 			names[k] = true
@@ -118,7 +159,7 @@ func Observe(id string, cna, adp []Item, nvd []string) Obs {
 	// One unnamed CNA product and one NVD product: the same product.
 	if nv := distinct(validCPEs(nvd)); len(names) == 1 && len(nv) == 1 {
 		for k := range names {
-			pairs[[2]string{k, nv[0]}] = true
+			addPair([2]string{k, nv[0]}, SourceNVD)
 		}
 	}
 	for k := range names {
@@ -126,15 +167,20 @@ func Observe(id string, cna, adp []Item, nvd []string) Obs {
 			o.Names = append(o.Names, k)
 		}
 	}
+	ps := make([][2]string, 0, len(pairs))
 	for p := range pairs {
 		if p[0] != p[1] {
-			o.Pairs = append(o.Pairs, p)
+			ps = append(ps, p)
 		}
+	}
+	sort.Slice(ps, func(i, j int) bool { return ps[i][0]+ps[i][1] < ps[j][0]+ps[j][1] })
+	for _, p := range cappedPairs(ps) {
+		o.Pairs = append(o.Pairs, p)
+		o.Src = append(o.Src, clipSource(pairs[p]))
 	}
 	o.CPEs = keys(cpes)
 	sort.Strings(o.Names)
-	sort.Slice(o.Pairs, func(i, j int) bool { return o.Pairs[i][0]+o.Pairs[i][1] < o.Pairs[j][0]+o.Pairs[j][1] })
-	o.Names, o.Pairs, o.CPEs = capped(o.Names), cappedPairs(o.Pairs), capped(o.CPEs)
+	o.Names, o.CPEs = capped(o.Names), capped(o.CPEs)
 	if len(o.Names) == 0 && len(o.CPEs) == 0 {
 		o.Missing = MissingNoProduct
 		if packages {
@@ -142,6 +188,50 @@ func Observe(id string, cna, adp []Item, nvd []string) Obs {
 		}
 	}
 	return o
+}
+
+// maxSourceLen caps one recorded source (prefix plus organisation id).
+const maxSourceLen = 80
+
+func clipSource(s string) string {
+	if len(s) > maxSourceLen {
+		return s[:maxSourceLen]
+	}
+	return s
+}
+
+// ValidSource reports whether s is a source a state may record.
+func ValidSource(s string) bool {
+	if s == "" || len(s) > maxSourceLen {
+		return false
+	}
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return false
+		}
+	}
+	return s == SourceNVD || strings.HasPrefix(s, SourceCNA) || strings.HasPrefix(s, SourceADP)
+}
+
+// sourceOf returns the source of pair i of o. A state written before
+// sources were recorded gives SourceLegacy for every pair.
+func sourceOf(o Obs, i int) string {
+	if len(o.Src) != len(o.Pairs) {
+		return SourceLegacy
+	}
+	return o.Src[i]
+}
+
+// NeedsSources reports whether an observation of the state has pairs
+// without recorded sources (a state from before sources were recorded).
+// The caller then reads the CVE List baseline once to refresh them.
+func NeedsSources(state map[string]Obs) bool {
+	for _, o := range state {
+		if len(o.Pairs) > 0 && len(o.Src) != len(o.Pairs) {
+			return true
+		}
+	}
+	return false
 }
 
 // validCPEs keeps the well-formed "part:vendor:product" values.
@@ -232,6 +322,20 @@ type Dictionary struct {
 	vocab    map[string]bool   // known CPE products
 	cpeVend  map[string]bool   // vendors of known CPE products
 	byVP     map[string]string // "vendor:product" → a known "part:vendor:product"
+	// held: mappings with enough support but from one source only (not
+	// applied; listed in the stats for review).
+	held []Held
+}
+
+// Held is a learned mapping that had the support and agreement but its
+// evidence was not corroborated (see corroborated). Kind is
+// "cpe" (a product name) or "vendor".
+type Held struct {
+	Kind    string   `json:"kind"`
+	Value   string   `json:"value"`
+	Target  string   `json:"target"`
+	Support int      `json:"support"`
+	Sources []string `json:"sources"`
 }
 
 // Stats is the coverage of a dictionary over the published CVEs of the
@@ -258,6 +362,10 @@ type Stats struct {
 	// TopUnresolved lists the most frequent unresolved name keys (public
 	// advisory strings) for curation.
 	TopUnresolved []NameCount `json:"top_unresolved,omitempty"`
+	// Held counts the learned mappings held for want of a second
+	// independent source; TopHeld lists the best supported of them.
+	Held    int    `json:"held,omitempty"`
+	TopHeld []Held `json:"top_held,omitempty"`
 }
 
 // NameCount is a name key and the number of CVEs that use it.
@@ -329,17 +437,30 @@ func Build(state map[string]Obs, extraVocab []string) (*Dictionary, error) {
 	}
 	pairCount := map[string]map[string]int{}
 	vendorCount := map[string]map[string]int{}
+	// The independent sources behind each (name, target) and (vendor,
+	// vendor) pairing.
+	pairSrc := map[[2]string]map[string]bool{}
+	vendorSrc := map[[2]string]map[string]bool{}
+	addSrc := func(m map[[2]string]map[string]bool, k [2]string, src string) {
+		if m[k] == nil {
+			m[k] = map[string]bool{}
+		}
+		m[k][src] = true
+	}
 	for _, o := range state {
 		for _, c := range o.CPEs {
 			addVocab(c)
 		}
 		seenVendor := map[[2]string]bool{}
-		for _, p := range o.Pairs {
+		for i, p := range o.Pairs {
+			src := sourceOf(o, i)
 			if pairCount[p[0]] == nil {
 				pairCount[p[0]] = map[string]int{}
 			}
 			pairCount[p[0]][p[1]]++
+			addSrc(pairSrc, p, src)
 			vk, cv := strings.Split(p[0], ":")[1], strings.Split(p[1], ":")[1]
+			addSrc(vendorSrc, [2]string{vk, cv}, src)
 			if !seenVendor[[2]string{vk, cv}] {
 				seenVendor[[2]string{vk, cv}] = true
 				if vendorCount[vk] == nil {
@@ -357,15 +478,39 @@ func Build(state map[string]Obs, extraVocab []string) (*Dictionary, error) {
 		if d.vocab[name] {
 			continue
 		}
-		if t, n, ok := winner(targets, minSupport); ok && t != name {
-			d.products[name] = Entry{Kind: "cpe", Value: name, Target: t, Basis: BasisLearned, Support: n}
+		t, n, ok := winner(targets, minSupport)
+		if !ok || t == name {
+			continue
 		}
+		if srcs := pairSrc[[2]string{name, t}]; !corroborated(srcs) {
+			d.held = append(d.held, Held{Kind: "cpe", Value: name, Target: t, Support: n, Sources: keys(srcs)})
+			continue
+		}
+		d.products[name] = Entry{Kind: "cpe", Value: name, Target: t, Basis: BasisLearned, Support: n}
 	}
 	for vk, targets := range vendorCount {
-		if t, _, ok := winner(targets, minVendorSupport); ok && t != vk {
-			d.vendors[vk] = t
+		t, n, ok := winner(targets, minVendorSupport)
+		if !ok || t == vk {
+			continue
 		}
+		if srcs := vendorSrc[[2]string{vk, t}]; !corroborated(srcs) {
+			d.held = append(d.held, Held{Kind: "vendor", Value: vk, Target: t, Support: n, Sources: keys(srcs)})
+			continue
+		}
+		d.vendors[vk] = t
 	}
+	for vk := range curVendors {
+		d.unhold("vendor", vk)
+	}
+	for _, e := range cur {
+		d.unhold("cpe", e.Value)
+	}
+	sort.Slice(d.held, func(i, j int) bool {
+		if d.held[i].Support != d.held[j].Support {
+			return d.held[i].Support > d.held[j].Support
+		}
+		return d.held[i].Kind+d.held[i].Value < d.held[j].Kind+d.held[j].Value
+	})
 	for vk, cv := range curVendors {
 		d.vendors[vk] = cv
 	}
@@ -373,6 +518,34 @@ func Build(state map[string]Obs, extraVocab []string) (*Dictionary, error) {
 		d.products[e.Value] = e
 	}
 	return d, nil
+}
+
+// corroborated reports whether the sources behind a mapping are
+// independent enough: NVD or an ADP stated the CPE for at least one pair,
+// or at least minCNASources distinct CNAs did. Legacy pairs (no recorded
+// source) never corroborate.
+func corroborated(srcs map[string]bool) bool {
+	cnas := 0
+	for s := range srcs {
+		switch {
+		case s == SourceNVD, strings.HasPrefix(s, SourceADP):
+			return true
+		case strings.HasPrefix(s, SourceCNA) && len(s) > len(SourceCNA):
+			cnas++
+		}
+	}
+	return cnas >= minCNASources
+}
+
+// unhold drops a held mapping that a curated entry decides anyway.
+func (d *Dictionary) unhold(kind, value string) {
+	out := d.held[:0]
+	for _, h := range d.held {
+		if h.Kind != kind || h.Value != value {
+			out = append(out, h)
+		}
+	}
+	d.held = out
 }
 
 // winner returns the target with the most support when it has at least
@@ -552,6 +725,10 @@ func (d *Dictionary) Coverage(state map[string]Obs, entries int) Stats {
 		top = top[:TopUnresolved]
 	}
 	st.TopUnresolved = top
+	st.Held = len(d.held)
+	if st.Held > 0 {
+		st.TopHeld = append([]Held(nil), d.held[:min(len(d.held), TopHeld)]...)
+	}
 	return st
 }
 

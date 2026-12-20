@@ -1,0 +1,41 @@
+{
+ "dataType": "CVE_RECORD",
+ "dataVersion": "5.1",
+ "cveMetadata": {
+  "cveId": "CVE-2026-90010",
+  "assignerOrgId": "22222222-2222-4222-8222-222222222222",
+  "assignerShortName": "cna-b",
+  "state": "PUBLISHED",
+  "datePublished": "2026-12-01T10:00:00.000Z",
+  "dateUpdated": "2026-12-01T10:00:00.000Z"
+ },
+ "containers": {
+  "cna": {
+   "providerMetadata": {
+    "orgId": "22222222-2222-4222-8222-222222222222",
+    "shortName": "cna-b"
+   },
+   "descriptions": [
+    {
+     "lang": "en",
+     "value": "Example flaw."
+    }
+   ],
+   "affected": [
+    {
+     "vendor": "Acme",
+     "product": "Widget",
+     "defaultStatus": "unaffected",
+     "versions": [
+      {
+       "version": "0",
+       "status": "affected",
+       "lessThan": "3.0",
+       "versionType": "semver"
+      }
+     ]
+    }
+   ]
+  }
+ }
+}

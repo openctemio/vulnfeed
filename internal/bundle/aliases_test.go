@@ -118,3 +118,32 @@ func TestAliasesRefused(t *testing.T) {
 		t.Error("self entry written")
 	}
 }
+
+// The learner state keeps each pair's evidence source; a state with sources
+// that do not line up with its pairs, or an unknown source, is refused.
+// A state without sources (written before they were recorded) still reads.
+func TestAliasStateSources(t *testing.T) {
+	pairs := [][2]string{{"a:goog:chrome", "a:google:chrome"}, {"a:acme:w", "a:acme_inc:w"}}
+	read := func(o alias.Obs) (map[string]alias.Obs, error) {
+		dir := t.TempDir()
+		m, err := WriteAliases(dir, 1, nil, nil, map[string]alias.Obs{o.ID: o}, alias.Stats{}, time.Now())
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ReadAliasState(dir, m)
+	}
+	ok := alias.Obs{ID: "CVE-1", Pairs: pairs, Src: []string{"cna:org-1", alias.SourceNVD}}
+	got, err := read(ok)
+	if err != nil || len(got["CVE-1"].Src) != 2 || got["CVE-1"].Src[0] != "cna:org-1" {
+		t.Fatalf("round trip: %v %v", got, err)
+	}
+	if _, err := read(alias.Obs{ID: "CVE-1", Pairs: pairs}); err != nil {
+		t.Errorf("legacy state refused: %v", err)
+	}
+	if _, err := read(alias.Obs{ID: "CVE-1", Pairs: pairs, Src: []string{alias.SourceNVD}}); err == nil {
+		t.Error("misaligned sources accepted")
+	}
+	if _, err := read(alias.Obs{ID: "CVE-1", Pairs: pairs, Src: []string{alias.SourceNVD, alias.SourceLegacy}}); err == nil {
+		t.Error("unknown source accepted")
+	}
+}
