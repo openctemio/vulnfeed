@@ -311,7 +311,7 @@ func collectExploits(ctx context.Context, prevDir string, prev *bundle.IntelMani
 	}
 	c := exploits.NewClient()
 	c.Log = logf
-	res, notes := exploits.Collect(ctx, c, exploits.Sources, p, now)
+	res, notes := exploits.Collect(ctx, c, exploits.NewGitHubRepos(os.Getenv("GITHUB_TOKEN")), exploits.Sources, p, now)
 	for _, n := range notes {
 		logf("exploits: %s", n)
 	}

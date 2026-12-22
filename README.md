@@ -182,7 +182,9 @@ Guards in common:
   `exploits-state.dsse.json`), so an unchanged source costs a 304. Hosts:
   `raw.githubusercontent.com` (Metasploit, nuclei-templates, PoC-in-GitHub)
   and `gitlab.com` (Exploit-DB), each source limited to its own host,
-  redirects included.
+  redirects included. Pins of repositories come from `api.github.com`, at most
+  150 repositories a build (new ones first, the rest in turn): facts and file
+  names only, never a file's content, and no redirect is followed.
 - **Not collected.** OSV package ecosystems are not collected yet (they need
   package products in the record format).
 
@@ -369,7 +371,7 @@ Files, next to the release:
   one entry per piece of public exploit evidence for a CVE:
   `{"cve":"CVE-2017-0144","source":"metasploit","tier":"weaponised","ref":"exploit/windows/smb/ms17_010_eternalblue","url":"https://github.com/rapid7/metasploit-framework/blob/master/modules/exploits/windows/smb/ms17_010_eternalblue.rb","kind":"exploit","rank":"great","published":"2017-03-14","first_seen":"2026-12-08","last_seen":"2026-12-08"}`.
   Facts and links only: there is no field for a title, a description or any
-  exploit code, and readers decode the lines strictly, so a line with any
+  exploit code, and the collector decodes the lines strictly, so a line with any
   other field is refused. `source` is `metasploit`, `nuclei`, `exploitdb` or
   `pocgithub`; `tier` is `weaponised` (a Metasploit exploit module),
   `poc_public` (a Metasploit auxiliary module, a nuclei template, a verified
@@ -383,7 +385,19 @@ Files, next to the release:
   `verified` (Exploit-DB), `published` (the source's own date). `first_seen`
   and `last_seen` are the UTC dates the collector first and last read the
   entry from its source, so a platform can tell new evidence (and how current
-  each source is) without the state file. The stream's `as_of` moves forward
+  each source is) without the state file. A `pocgithub` entry the collector has
+  read also has `commit` (the commit its link opens, `.../tree/<commit>`),
+  `tree_sha256` (SHA-256 of that commit's sorted file listing), `pinned` (the
+  date that commit was first seen) and `vetted`:
+  `{"cve":"CVE-2024-3094","source":"pocgithub","tier":"poc_claimed","ref":"owner/repository","url":"https://github.com/owner/repository/tree/<commit>","commit":"<40 hex>","tree_sha256":"<64 hex>","pinned":"2026-12-22","vetted":true,"first_seen":"2026-12-08","last_seen":"2026-12-29"}`.
+  `vetted` is true when every automatic check passes: the repository is at
+  least 30 days old with at least 5 stars, its commit has not changed for 7
+  days, its listing is complete and holds no program, installer, archive,
+  macro document or submodule, and it is not on the reviewed list
+  `internal/exploits/denylist.txt`. A new commit is a new pin and is unvetted
+  again. Vetted does not mean safe to run or proven to work; an entry without
+  `commit` or without `vetted` must not count as evidence. Entries from before
+  these fields, and repositories not read yet, have none of them. The stream's `as_of` moves forward
   only when the entries change. About 66 thousand entries for 42 thousand
   CVEs (about 1.1 MB compressed) in December 2026.
 
