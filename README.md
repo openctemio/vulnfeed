@@ -183,7 +183,7 @@ Guards in common:
   `raw.githubusercontent.com` (Metasploit, nuclei-templates, PoC-in-GitHub)
   and `gitlab.com` (Exploit-DB), each source limited to its own host,
   redirects included. Pins of repositories come from `api.github.com`, at most
-  150 repositories a build (new ones first, the rest in turn): facts and file
+  150 repositories a build (new ones first, the rest in turn, newest CVE first): facts and file
   names only, never a file's content, and no redirect is followed.
 - **Not collected.** OSV package ecosystems are not collected yet (they need
   package products in the record format).
